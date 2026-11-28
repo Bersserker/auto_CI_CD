@@ -271,16 +271,136 @@ DAG `credit_retraining_events` каждые пять минут проверяе
 ```bash
 make requirements
 make data               # нужен доступ к Kaggle
+make prepare-data       # проверка и подготовка данных для обучения
 make train-nn           # обучение, ONNX, валидация и квантизация
 make api                # Swagger: http://localhost:8000/docs
 ```
 
 После подготовки модели `docker compose up --build -d` запускает API и frontend на [localhost:8501](http://localhost:8501). Проверки: `uv run pytest tests`; сравнение моделей: `make benchmark-nn`. Подробные команды — в [учебном гайде](docs/README.md).
 
-## Проверки и ограничения
+## Команды Make
 
-По сохранённому аудиту от **26.11.2026**: **73 теста прошли, 7 пропущены**, Terraform validate и 14 mock-тестов прошли. Пропуски связаны с отсутствием Streamlit и kubectl. Black выявил необходимость форматирования `scripts/stage6_monitoring.py`.
+Команды выполняются из корня проекта. Зависимости устанавливаются через `uv`;
+контейнерные стенды требуют Linux, Docker и Docker Compose. Для обучения нужны
+подготовленные данные, для ONNX API и демо — модель и скейлер в `models/`.
+Для этапов 6–7 дополнительно нужны INT8-модель и processed CSV.
 
-Основные компоненты реализованы и проверены локально. Остаются документирование выбора архитектуры NN, полная связь версий исходного комплекта NN с данными и кодом, а также единый протокол сквозного цикла от данных до переобучения. Реальное облачное развертывание не выполнялось. Числа выше относятся к сохранённым запускам; при редактировании README эксперименты не повторялись.
+### Окружение и проверки
 
-Полные требования и статусы: [task.md](task.md). Подробная оценка и протоколы: [итоговый отчёт](reports/final_report.md).
+| Команда | Что делает |
+| --- | --- |
+| `make help` или `make` | Показывает доступные команды и краткие описания. |
+| `make create_environment` | Создаёт виртуальное окружение Python 3.13 через `uv venv`. |
+| `make requirements` | Устанавливает зависимости через `uv sync`. |
+| `make test` | Запускает тесты из `tests/` текущим интерпретатором `python`. |
+| `make lint` | Проверяет `src/` и `tests/` с помощью Flake8, isort и Black. |
+| `make format` | Форматирует `src/` и `tests/` с помощью isort и Black. |
+| `make clean` | Удаляет Python bytecode и каталоги `__pycache__`. |
+
+Для `make test` активируйте окружение: `source .venv/bin/activate`.
+Если команда `python` недоступна, справку можно открыть через
+`make help PYTHON_INTERPRETER=python3`.
+
+### Данные, модели и API
+
+| Команда | Что делает |
+| --- | --- |
+| `make data` | Скачивает датасет в `data/raw/`. |
+| `make prepare-data` | Проверяет и очищает данные, сохраняет результат в `data/processed/`. |
+| `make train` | Обучает и регистрирует лучшую классическую модель скоринга. |
+| `make train-nn` | Обучает нейросеть, экспортирует и проверяет ONNX, создаёт и проверяет INT8-версию. |
+| `make benchmark-nn` | Сравнивает PyTorch FP32, ONNX FP32 и INT8 на CPU и доступном GPU. |
+| `make benchmark-nn-gpu` | Устанавливает ONNX Runtime GPU в отдельный каталог и запускает benchmark CPU/CUDA. |
+| `make api` | Запускает ONNX API: [Swagger](http://localhost:8000/docs). |
+| `make test-api` | Отправляет примеры запросов в уже запущенный API. Алиасы: `make test_my_api`, `make test_api.py`. |
+| `make psi_test` | Сравнивает PSI признака и вероятностей через работающий API на обычной и искусственно сдвинутой выборках. |
+| `make mlflow` | Запускает [MLflow](http://localhost:5000), сохраняет базу и артефакты в `artifacts/mlflow/`. |
+
+Параметры передаются после имени команды:
+
+```bash
+make api APP_PORT=8001
+make test-api APP_PORT=8001
+make api MODEL_BACKEND=joblib
+make benchmark-nn BENCHMARK_ARGS="--cpu-cores 1 --batch-sizes 1 --concurrency 1"
+make mlflow MLFLOW_PORT=5001
+```
+
+API и MLflow работают в текущем терминале; остановка — `Ctrl+C`.
+
+### Этап 5: мониторинг приложения
+
+| Команда | Что делает |
+| --- | --- |
+| `make monitoring` | Собирает и запускает API, frontend и стек мониторинга; требует `GRAFANA_ADMIN_PASSWORD`. |
+| `make monitoring-down` | Останавливает основной стек, сохраняя данные в volumes; нужен тот же параметр пароля. |
+| `make monitoring-demo` | Запускает отдельное ONNX-демо с постоянной нагрузкой, ошибками 503 и проверкой данных во всех 14 панелях Grafana. |
+| `make monitoring-demo-logs` | Показывает счётчики запросов и ошибок генератора; выход из просмотра — `Ctrl+C`. |
+| `make monitoring-demo-down` | Останавливает demo-стек, сохраняя историю метрик и логов. |
+| `make monitoring-experiment` | Проверяет ошибки inference, отказ API, доставку и снятие алертов; занимает около 10–12 минут, сохраняет стенд. |
+| `make monitoring-experiment-down` | Останавливает стенд эксперимента с сохранением истории. |
+
+```bash
+GRAFANA_ADMIN_PASSWORD='local-monitoring-password' make monitoring
+GRAFANA_ADMIN_PASSWORD='local-monitoring-password' make monitoring-down
+# Либо отдельное демо:
+make monitoring-demo DEMO_REQUESTS=600 DEMO_RPS=5 DEMO_OPEN_BROWSER=0
+```
+
+У demo `DEMO_REQUESTS=0` означает непрерывную нагрузку; `DEMO_RPS` задаёт
+верхнюю интенсивность запросов, `DEMO_OPEN_BROWSER=0` отключает открытие браузера.
+[Grafana этапа 5](http://localhost:3000/d/scoring-local): `admin` / `isolated-smoke-test`.
+Графики demo обновляются каждые 5 секунд. Основной стек, demo этапа 5 и demo
+этапа 6 используют одинаковые порты мониторинга — запускайте их по очереди.
+`monitoring-demo` и `monitoring-experiment` также используют один Compose project.
+Подробности: [мониторинг](monitoring/README.md).
+
+### Этап 6: дрифт, Seldon, A/B и shadow
+
+| Команда | Что делает |
+| --- | --- |
+| `make stage6-up` | Собирает и запускает Seldon Core 2, регистрирует FP32/INT8 и ждёт готовности обеих моделей. |
+| `make stage6-drift` | Рассчитывает baseline, data drift и concept drift через ONNX и Evidently; сохраняет отчёты в `artifacts/stage6/drift/`. |
+| `make stage6-experiment` | Запускает Seldon, рассчитывает дрифт, проверяет 200 A/B и 200 shadow запросов; сохраняет `artifacts/stage6/comparison.json`. |
+| `make stage6-monitoring` | Подключает существующий Prometheus основного стенда или `scoring-observability-test` к сети Seldon; сам мониторинг не запускает. |
+| `make stage6-test` | Проверяет расчёт дрифта, зрелость меток, A/B-маршрутизацию и изоляцию shadow в `tests/test_stage6.py`. |
+| `make stage6-down` | Останавливает базовые сервисы этапа 6 с сохранением моделей и результатов. |
+| `make stage6-demo` | Запускает полный demo-стек с Grafana, постоянным A/B/shadow трафиком и пересчётом окон дрифта. |
+| `make stage6-demo-logs` | Показывает фазы дрифта и результаты генератора запросов. |
+| `make stage6-demo-down` | Останавливает весь demo-стек этапа 6, включая Seldon и мониторинг, сохраняя историю. |
+
+```bash
+make stage6-demo
+# Или задать интервал окон (минимум 20 секунд):
+STAGE6_WINDOW_SECONDS=30 DEMO_OPEN_BROWSER=0 make stage6-demo
+```
+
+[Grafana этапа 6](http://localhost:3000/d/scoring-drift): `admin` / `stage6-demo-local`.
+[Отчёты Evidently](http://localhost:18081/), [Swagger gateway](http://localhost:18080/docs).
+Окна по умолчанию меняются каждые 45 секунд:
+baseline → data drift → concept drift → baseline. Обновление графиков — 5 секунд.
+После завершения стартовой проверки demo продолжает работать в Docker.
+Данные и метки для сдвигов симулируются; модель выполняет настоящий ONNX inference.
+Подробности: [этап 6](monitoring/stage6/README.md).
+
+### Этап 7: переобучение и масштабирование
+
+| Команда | Что делает |
+| --- | --- |
+| `make stage7-up` | Запускает зависимости Seldon этапа 6, Airflow, training worker, Redis, ONNX-реплики и балансировщик. |
+| `make stage7-retrain` | Выполняет Airflow DAG переобучения, проверяет ONNX и допускает кандидата к регистрации в Seldon при прохождении quality gate. |
+| `make stage7-events` | Создаёт demo batch и проверяет запуск переобучения через DAG событий новых данных. |
+| `make stage7-candidate` | Проверяет последнего кандидата и собирает его Docker-образ; действующая модель сохраняется. |
+| `make stage7-load` | Проверяет отказ Redis, переключение реплик/площадок и увеличение числа реплик под CPU-нагрузкой. |
+| `make stage7-experiment` | Запускает стенд и последовательно выполняет переобучение, проверку событий, сборку кандидата и нагрузочные сценарии. |
+| `make stage7-credentials` | Показывает сгенерированные учётные данные локального Airflow. |
+| `make stage7-monitoring` | Подключает работающий мониторинг к метрикам переобучения, Redis и реплик. |
+| `make stage7-test` | Проверяет quality gate, защиту holdout, кеширование и правила автомасштабирования. |
+| `make stage7-down` | Останавливает этап 7, сохраняя историю Airflow и артефакты; Seldon этапа 6 останавливается отдельно. |
+
+Для отдельных сценариев сначала выполните `make stage7-up`, затем
+`make stage7-retrain`, `make stage7-events` или `make stage7-load`.
+Для `make stage7-candidate` нужен результат завершённого переобучения.
+[Airflow](http://localhost:28080), [API с балансировкой](http://localhost:28000/docs).
+Подробности: [этап 7](monitoring/stage7/README.md).
+
