@@ -1,0 +1,18 @@
+groups:
+  - name: stage6-demo
+    rules:
+      - alert: Stage6DataDrift
+        expr: scoring_data_drift_detected{scenario="live"} == 1
+        for: 10s
+        labels: {severity: info, simulation: "true"}
+        annotations: {summary: "Демо: сдвиг входных признаков"}
+      - alert: Stage6PerformanceDecay
+        expr: scoring_performance_decay{scenario="live"} == 1
+        for: 10s
+        labels: {severity: info, simulation: "true"}
+        annotations: {summary: "Демо: ухудшение качества"}
+      - alert: Stage6ConceptDrift
+        expr: scoring_concept_drift_suspected{scenario="live"} == 1
+        for: 10s
+        labels: {severity: info, simulation: "true"}
+        annotations: {summary: "Демо: подозрение на concept drift"}

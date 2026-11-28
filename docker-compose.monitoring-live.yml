@@ -1,0 +1,33 @@
+services:
+  app:
+    build: .
+    environment:
+      SCORING_FAILURE_FILE: /incidents/fail
+    volumes:
+      - demo-incidents:/incidents:ro
+  traffic:
+    image: credit-backend:observability
+    entrypoint: [python, /traffic.py]
+    command: [--url, "http://app:8000", --rps, "${DEMO_RPS:-5}", --requests, "${DEMO_REQUESTS:-0}"]
+    user: "0"
+    volumes:
+      - ./scripts/monitoring_traffic.py:/traffic.py:ro
+      - demo-incidents:/incidents
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: "no"
+    healthcheck:
+      disable: true
+  prometheus:
+    volumes:
+      - ./monitoring/demo/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+  cadvisor:
+    image: ghcr.io/google/cadvisor:0.55.1
+  grafana:
+    environment:
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/scoring-local.json
+    volumes:
+      - ./monitoring/demo/dashboards:/var/lib/grafana/dashboards:ro
+volumes:
+  demo-incidents:

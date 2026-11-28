@@ -16,6 +16,11 @@ MLFLOW_TRACKING_URI ?= http://127.0.0.1:$(MLFLOW_PORT)
 BENCHMARK_ARGS ?=
 BENCHMARK_GPU_DIR ?= /tmp/mlops-ort-gpu
 MONITORING_COMPOSE = docker compose -f docker-compose.yml -f docker-compose.monitoring.yml
+MONITORING_DEMO_COMPOSE = GRAFANA_ADMIN_PASSWORD=isolated-smoke-test docker compose -p scoring-observability-test -f docker-compose.monitoring.yml -f docker-compose.monitoring-demo.yml -f docker-compose.monitoring-live.yml
+DEMO_RPS ?= 5
+DEMO_REQUESTS ?= 0
+DEMO_OPEN_BROWSER ?= 1
+DEMO_PYTHON ?= python3
 
 #################################################################################
 # COMMANDS                                                                      #
@@ -152,6 +157,21 @@ monitoring-experiment:
 	docker build -t credit-backend:observability .
 	uv run python -m scripts.test_observability_local --keep
 
+## Start live local monitoring, synthetic traffic and verify all dashboard panels
+.PHONY: monitoring-demo
+monitoring-demo:
+	DEMO_RPS="$(DEMO_RPS)" DEMO_REQUESTS="$(DEMO_REQUESTS)" DEMO_OPEN_BROWSER="$(DEMO_OPEN_BROWSER)" $(DEMO_PYTHON) -m scripts.monitoring_demo
+
+## Stop the live demo, preserving metric and log history
+.PHONY: monitoring-demo-down
+monitoring-demo-down:
+	$(MONITORING_DEMO_COMPOSE) down
+
+## Follow synthetic traffic counters (success, expected 503, unexpected errors)
+.PHONY: monitoring-demo-logs
+monitoring-demo-logs:
+	$(MONITORING_DEMO_COMPOSE) logs -f traffic
+
 ## Stop the experiment, preserving its dashboards and history
 .PHONY: monitoring-experiment-down
 monitoring-experiment-down:
@@ -208,6 +228,23 @@ stage6-down:
 .PHONY: stage6-test
 stage6-test:
 	uv run --group monitoring python -m pytest tests/test_stage6.py -q
+
+## Start stage 6 live drift demo, Seldon traffic, reports and Grafana
+.PHONY: stage6-demo
+stage6-demo: stage6-up
+	$(MAKE) stage6-drift
+	uv run --group monitoring python -m scripts.stage6_experiment
+	$(DEMO_PYTHON) -m scripts.stage6_demo
+
+## Stop stage 6 demo and preserve reports, models and monitoring history
+.PHONY: stage6-demo-down
+stage6-demo-down:
+	docker compose -p scoring-stage6 -f docker-compose.stage6.yml -f docker-compose.stage6-demo.yml down
+
+## Follow live drift windows and A/B/shadow traffic
+.PHONY: stage6-demo-logs
+stage6-demo-logs:
+	docker compose -p scoring-stage6 -f docker-compose.stage6.yml -f docker-compose.stage6-demo.yml logs -f drift-live traffic
 
 ## Start Airflow, Redis, ONNX replicas and candidate lifecycle services
 .PHONY: stage7-up
