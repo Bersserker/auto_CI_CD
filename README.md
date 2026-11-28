@@ -144,7 +144,7 @@ CPU-узлы описаны на платформе `standard-v3` с **2 vCPU и
 
 **Как настроено автоматическое развертывание в staging/production?**
 
-Подготовлена цепочка staging → production: в production передаются те же image digest, а допуск требует подтверждения успешного staging для этого релиза. Доставка включается через `CLOUD_DEPLOY_ENABLED` после настройки GitHub Environments, доступа к кластеру, DNS/TLS и DVC remote. Выполнение workflows и облачная доставка не подтверждены; порядок настройки приведён в [инструкции CI/CD](.github/README.md).
+Подготовлена цепочка staging → production: в production передаются те же image digest, а допуск требует подтверждения успешного staging для этого релиза. Доставка включается через `CLOUD_DEPLOY_ENABLED` после настройки GitHub Environments, доступа к кластеру, DNS/TLS и DVC remote. Выполнение workflows и облачная доставка не подтверждены; порядок настройки приведён в [инструкции CI/CD](.github/CI-CD.md).
 
 ### 4.2. Стратегии развертывания
 
